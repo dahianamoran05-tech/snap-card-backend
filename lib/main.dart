@@ -37,6 +37,18 @@ class NetworkImageWithRetry extends StatefulWidget {
 class _NetworkImageWithRetryState extends State<NetworkImageWithRetry> {
   int _currentIndex = 0;
   Key _imageKey = UniqueKey();
+  bool _exhausted = false;
+
+  @override
+  void didUpdateWidget(covariant NetworkImageWithRetry oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.imageUrl != widget.imageUrl ||
+        oldWidget.alternativeImages != widget.alternativeImages) {
+      _currentIndex = 0;
+      _exhausted = false;
+      _imageKey = UniqueKey();
+    }
+  }
 
   List<String> get _urls {
     final list = <String>[];
@@ -62,94 +74,127 @@ class _NetworkImageWithRetryState extends State<NetworkImageWithRetry> {
   }
 
   void _handleError() {
+    final urls = _urls;
+    if (_currentIndex >= urls.length - 1) {
+      setState(() {
+        _exhausted = true;
+      });
+      return;
+    }
     setState(() {
-      if (_currentIndex < _urls.length - 1) {
-        _currentIndex++;
-        _imageKey = UniqueKey();
-      } else {
-        _currentIndex = 0;
-      }
+      _currentIndex++;
+      _imageKey = UniqueKey();
     });
   }
 
   void _retry() {
     setState(() {
       _currentIndex = 0;
+      _exhausted = false;
       _imageKey = UniqueKey();
     });
+  }
+
+  Widget _buildRetryPlaceholder() {
+    return Semantics(
+      button: true,
+      label: 'Imagen no disponible. Toca para reintentar.',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: _retry,
+          borderRadius: BorderRadius.circular(14),
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.25),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(
+                  Icons.refresh,
+                  size: 40,
+                  color: Color(0xFFFFB13B),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Tocar para reintentar',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Color(0xFFFFB13B),
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _withImageHeight(Widget child) {
+    if (widget.height == null) return child;
+    return SizedBox(height: widget.height, child: child);
   }
 
   @override
   Widget build(BuildContext context) {
     final urls = _urls;
+    if (_exhausted) {
+      return _withImageHeight(_buildRetryPlaceholder());
+    }
     if (urls.isEmpty) {
-      return Icon(widget.fallbackIcon, size: widget.height ?? 52, color: Colors.white70);
+      return _withImageHeight(
+        Icon(widget.fallbackIcon, size: widget.height ?? 52, color: Colors.white70),
+      );
     }
 
     final currentUrl = urls[_currentIndex];
 
     if (currentUrl.startsWith('http://') || currentUrl.startsWith('https://')) {
-      return Image.network(
-        currentUrl,
-        key: _imageKey,
-        height: widget.height,
-        fit: widget.fit,
-        headers: const {'User-Agent': 'SnapCard/1.0'},
-        errorBuilder: (context, error, stackTrace) {
-          if (_currentIndex < urls.length - 1) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) _handleError();
-            });
-            return const SizedBox.shrink();
-          }
-
-          return GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () {
-              _retry();
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Reintentando descargar imagen...'),
-                  duration: Duration(seconds: 1),
-                  backgroundColor: Color(0xFFEA7424),
-                ),
-              );
-            },
-            child: Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(
-                    Icons.refresh,
-                    size: 28,
+      return _withImageHeight(
+        Image.network(
+          currentUrl,
+          key: _imageKey,
+          height: widget.height,
+          fit: widget.fit,
+          headers: const {'User-Agent': 'SnapCard/1.0'},
+          errorBuilder: (context, error, stackTrace) {
+            if (_currentIndex < urls.length - 1) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) _handleError();
+              });
+              return const Center(
+                child: SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
                     color: Color(0xFFFFB13B),
                   ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    'Tocar para descargar',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: Color(0xFFFFB13B),
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
+                ),
+              );
+            }
+
+            return _buildRetryPlaceholder();
+          },
+        ),
       );
     } else {
-      return Image.file(
-        File(currentUrl),
-        key: _imageKey,
-        height: widget.height,
-        fit: widget.fit,
-        errorBuilder: (context, error, stackTrace) {
-          return Icon(widget.fallbackIcon, size: widget.height ?? 52, color: Colors.white70);
-        },
+      return _withImageHeight(
+        Image.file(
+          File(currentUrl),
+          key: _imageKey,
+          height: widget.height,
+          fit: widget.fit,
+          errorBuilder: (context, error, stackTrace) {
+            return Icon(widget.fallbackIcon, size: widget.height ?? 52, color: Colors.white70);
+          },
+        ),
       );
     }
   }
@@ -1119,7 +1164,7 @@ else
   void _confirmDeleteCard(dynamic card) {
     showDialog(
       context: context,
-      builder: (context) {
+      builder: (dialogContext) {
         return AlertDialog(
           backgroundColor: const Color(0xFF21120E),
           title: const Text(
@@ -1132,7 +1177,7 @@ else
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(context),
+              onPressed: () => Navigator.pop(dialogContext),
               child: const Text(
                 'Cancelar',
                 style: TextStyle(color: Colors.white54),
@@ -1140,7 +1185,7 @@ else
             ),
             FilledButton(
               onPressed: () async {
-                Navigator.pop(context);
+                Navigator.pop(dialogContext);
 
                 try {
                   if (card is TcgdexCard) {
@@ -1188,7 +1233,7 @@ else
   void _confirmDeleteWishlistCard(TcgdexCard card) {
     showDialog(
       context: context,
-      builder: (context) {
+      builder: (dialogContext) {
         return AlertDialog(
           backgroundColor: const Color(0xFF21120E),
           title: const Text(
@@ -1201,7 +1246,7 @@ else
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(context),
+              onPressed: () => Navigator.pop(dialogContext),
               child: const Text(
                 'Cancelar',
                 style: TextStyle(color: Colors.white54),
@@ -1209,7 +1254,7 @@ else
             ),
             FilledButton(
               onPressed: () async {
-                Navigator.pop(context);
+                Navigator.pop(dialogContext);
 
                 try {
                   await ApiService.removeTcgdexCardFromWishlist(
@@ -1339,23 +1384,11 @@ else
             Expanded(
               flex: 4,
               child: Center(
-                child: card.imageUrl.isNotEmpty
-                    ? Image.network(
-                        card.imageUrl,
-                        fit: BoxFit.contain,
-                        errorBuilder: (context, error, stackTrace) {
-                          return const Icon(
-                            Icons.style,
-                            size: 52,
-                            color: Colors.white,
-                          );
-                        },
-                      )
-                    : const Icon(
-                        Icons.style,
-                        size: 52,
-                        color: Colors.white,
-                      ),
+                child: buildCardImage(
+                  card.imageUrl,
+                  Icons.style,
+                  alternativeImages: card.alternativeImages,
+                ),
               ),
             ),
             const Spacer(),
@@ -1627,42 +1660,13 @@ else
                                       Expanded(
                                         flex: 4,
                                         child: Center(
-                                          child: imageUrl.isNotEmpty
-                                              ? Image.network(
-                                                  imageUrl,
-                                                  fit: BoxFit.contain,
-                                                  errorBuilder: (
-                                                    context,
-                                                    error,
-                                                    stackTrace,
-                                                  ) {
-                                                    return Column(
-                                                      mainAxisAlignment: MainAxisAlignment.center,
-                                                      children: [
-                                                        const Icon(
-                                                          Icons.cloud_download_outlined,
-                                                          size: 32,
-                                                          color: Colors.white70,
-                                                        ),
-                                                        const SizedBox(height: 4),
-                                                        const Text(
-                                                          'Descargar imagen',
-                                                          textAlign: TextAlign.center,
-                                                          style: TextStyle(
-                                                            color: Colors.white70,
-                                                            fontSize: 9,
-                                                            fontWeight: FontWeight.bold,
-                                                          ),
-                                                        ),
-                                                      ],
-                                                    );
-                                                  },
-                                                )
-                                              : Icon(
-                                                  icon,
-                                                  size: 52,
-                                                  color: Colors.white,
-                                                ),
+                                          child: buildCardImage(
+                                            imageUrl,
+                                            icon,
+                                            alternativeImages: card is TcgdexCard
+                                                ? card.alternativeImages
+                                                : null,
+                                          ),
                                         ),
                                       ),
                                       const Spacer(),
@@ -1789,7 +1793,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
   final ImagePicker _picker = ImagePicker();
 
 
-  Future<void> realScan(BuildContext context) async {
+  Future<void> realScan() async {
     try {
       // Abrir la cámara y tomar la fotografía.
       final XFile? image = await _picker.pickImage(
@@ -2257,7 +2261,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
                 width: double.infinity,
                 height: 52,
                 child: FilledButton.icon(
-                  onPressed: isScanning ? null : () => realScan(context),
+                  onPressed: isScanning ? null : realScan,
                   icon: const Icon(Icons.camera_alt),
                   label: const Text(
                     'Escanear (Cámara)',
@@ -2296,16 +2300,35 @@ class _SearchScreenState extends State<SearchScreen> {
   final TextEditingController searchController = TextEditingController();
   Timer? _debounce;
   List<TcgdexCard> searchResults = [];
-  List<String> categories = ['Todas', 'Legendaria', 'Épica', 'Rara', 'Especial'];
+  static const List<String> _fallbackFilters = [
+    'Todas',
+    'Pokémon',
+    'Entrenador',
+    'Energía',
+    'Común',
+    'Poco común',
+    'Rara',
+    'Holo Rara',
+    'Ultra Rara',
+    'Rara Secreta',
+    'Promo',
+  ];
+  List<String> categories = _fallbackFilters;
   String selectedCategory = 'Todas';
   bool isLoading = false;
   String? errorMessage;
+  String? filtersErrorMessage;
+  int _searchSeq = 0;
+
+  // true cuando no hay texto escrito ni filtro elegido.
+  bool get _noInput =>
+      searchController.text.trim().isEmpty && selectedCategory == 'Todas';
 
   @override
   void initState() {
     super.initState();
     _performSearch();
-    _fetchCategories();
+    _loadTcgdexFilters();
   }
 
   @override
@@ -2315,41 +2338,42 @@ class _SearchScreenState extends State<SearchScreen> {
     super.dispose();
   }
 
-  Future<void> _fetchCategories() async {
+  Future<void> _loadTcgdexFilters() async {
     try {
-      final fetched = await ApiService.getCategories();
-      if (mounted && fetched.isNotEmpty) {
+      final filters = await ApiService.getTcgdexFilters();
+      final dynamicFilters = {
+        'Todas',
+        ...filters['categories']!,
+        ...filters['rarities']!,
+      }.toList();
+      final selectionWasRemoved =
+          selectedCategory != 'Todas' && !dynamicFilters.contains(selectedCategory);
+
+      if (!mounted) return;
+      setState(() {
+        categories = dynamicFilters;
+        filtersErrorMessage = null;
+        if (selectionWasRemoved) selectedCategory = 'Todas';
+      });
+
+      if (selectionWasRemoved) _performSearch();
+    } catch (e) {
+      if (mounted) {
         setState(() {
-          categories = ['Todas', ...fetched.where((c) => c != 'Todas')];
+          filtersErrorMessage =
+              'No se pudieron actualizar los filtros; se muestran los filtros predeterminados.';
         });
-      }
-    } catch (_) {}
-  }
-
-  Future<void> _precacheImages(List<TcgdexCard> cards) async {
-    for (final card in cards.take(10)) {
-      final urls = <String>[];
-      if (card.imageUrl.isNotEmpty) urls.add(card.imageUrl);
-      urls.addAll(card.alternativeImages);
-
-      for (final url in urls) {
-        if (url.startsWith('http://') || url.startsWith('https://')) {
-          try {
-            await precacheImage(
-              NetworkImage(url, headers: const {'User-Agent': 'SnapCard/1.0'}),
-              context,
-            );
-            break;
-          } catch (_) {}
-        }
       }
     }
   }
 
   Future<void> _performSearch() async {
     final query = searchController.text.trim();
+    final hasFilter = selectedCategory != 'Todas';
+    final seq = ++_searchSeq;
 
-    if (query.isEmpty) {
+    // Sin texto y sin filtro no hay nada que buscar.
+    if (query.isEmpty && !hasFilter) {
       setState(() {
         searchResults = [];
         errorMessage = null;
@@ -2370,15 +2394,15 @@ class _SearchScreenState extends State<SearchScreen> {
       );
       final fixedResults = analyzeAndFixCollectionImages(results);
 
-      if (mounted) {
+      // Se ignora la respuesta si el usuario ya cambió el texto o el filtro.
+      if (mounted && seq == _searchSeq) {
         setState(() {
           searchResults = fixedResults;
           isLoading = false;
         });
-        _precacheImages(fixedResults);
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && seq == _searchSeq) {
         setState(() {
           errorMessage = 'Error al conectar con TCGdex.';
           isLoading = false;
@@ -2518,6 +2542,17 @@ class _SearchScreenState extends State<SearchScreen> {
                 },
               ),
             ),
+            if (filtersErrorMessage != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  filtersErrorMessage!,
+                  style: const TextStyle(
+                    color: Colors.amber,
+                    fontSize: 11,
+                  ),
+                ),
+              ),
             const SizedBox(height: 18),
             Expanded(
               child: isLoading
@@ -2542,7 +2577,7 @@ class _SearchScreenState extends State<SearchScreen> {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Icon(
-                searchController.text.trim().isEmpty
+                _noInput
                     ? Icons.auto_awesome
                     : Icons.search_off,
                 size: 76,
@@ -2550,7 +2585,7 @@ class _SearchScreenState extends State<SearchScreen> {
               ),
               const SizedBox(height: 20),
               Text(
-                searchController.text.trim().isEmpty
+                _noInput
                     ? '¡Tu próxima carta te espera!'
                     : 'No encontramos esa carta',
                 textAlign: TextAlign.center,
@@ -2562,9 +2597,9 @@ class _SearchScreenState extends State<SearchScreen> {
               ),
               const SizedBox(height: 12),
               Text(
-                searchController.text.trim().isEmpty
+                _noInput
                     ? 'Explora el universo Pokémon y descubre nuevas cartas para tu colección.'
-                    : 'Intenta con otro nombre o explora las categorías.',
+                    : 'Intenta con otro nombre o cambia el filtro.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: Colors.white.withValues(alpha: 0.6),
@@ -2643,39 +2678,11 @@ class _SearchScreenState extends State<SearchScreen> {
                                           const SizedBox(height: 8),
                                           Expanded(
                                             child: Center(
-                                              child: card.imageUrl.isNotEmpty
-                                                  ? Image.network(
-                                                      card.imageUrl,
-                                                      fit: BoxFit.contain,
-                                                      errorBuilder:
-                                                          (_, _, _) {
-                                                        return Column(
-                                                          mainAxisAlignment: MainAxisAlignment.center,
-                                                          children: [
-                                                            const Icon(
-                                                              Icons.cloud_download_outlined,
-                                                              size: 32,
-                                                              color: Colors.white70,
-                                                            ),
-                                                            const SizedBox(height: 4),
-                                                            const Text(
-                                                              'Descargar imagen',
-                                                              textAlign: TextAlign.center,
-                                                              style: TextStyle(
-                                                                color: Colors.white70,
-                                                                fontSize: 9,
-                                                                fontWeight: FontWeight.bold,
-                                                              ),
-                                                            ),
-                                                          ],
-                                                        );
-                                                      },
-                                                    )
-                                                  : const Icon(
-                                                      Icons.image_not_supported,
-                                                      color: Colors.white54,
-                                                      size: 45,
-                                                    ),
+                                              child: buildCardImage(
+                                                card.imageUrl,
+                                                Icons.style,
+                                                alternativeImages: card.alternativeImages,
+                                              ),
                                             ),
                                           ),
                                           const SizedBox(height: 8),
@@ -4249,26 +4256,16 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Center(
-  child: card.imageUrl.isNotEmpty
-      ? InteractiveViewer(
-          minScale: 1,
-          maxScale: 5,
-          child: Image.network(
-            card.imageUrl,
-            height: 330,
-            fit: BoxFit.contain,
-            errorBuilder: (_, _, _) => const Icon(
-              Icons.image_not_supported,
-              color: Colors.white54,
-              size: 80,
-            ),
-          ),
-        )
-      : const Icon(
-          Icons.image_not_supported,
-          color: Colors.white54,
-          size: 80,
-        ),
+  child: InteractiveViewer(
+    minScale: 1,
+    maxScale: 5,
+    child: buildCardImage(
+      card.imageUrl,
+      Icons.style,
+      height: 330,
+      alternativeImages: card.alternativeImages,
+    ),
+  ),
 ),
             const SizedBox(height: 24),
             Text(
